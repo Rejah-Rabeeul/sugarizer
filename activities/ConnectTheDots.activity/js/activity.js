@@ -42,6 +42,7 @@ define(["sugar-web/activity/activity", "sugar-web/env", "l10n", "sugar-web/graph
 		var seenRemoteMode = null;
 		var observedOverGameLimit = false;
 		var pendingPreInitNotifications = [];
+		var pendingPreInitDrawUpdates = [];
 		var initRequestTimer = null;
 		var initRequestQuickTimer = null;
 		var initRequestAttempts = 0;
@@ -546,8 +547,8 @@ define(["sugar-web/activity/activity", "sugar-web/env", "l10n", "sugar-web/graph
 			}
 			if (presence && currentMode) {
 				var payloadData = null;
-				if (currentMode === gameMode && typeof gameMode.serializeNetworkUpdate === 'function') {
-					payloadData = gameMode.serializeNetworkUpdate();
+				if (typeof currentMode.serializeNetworkUpdate === 'function') {
+					payloadData = currentMode.serializeNetworkUpdate();
 				} else if (typeof currentMode.serialize === 'function') {
 					payloadData = currentMode.serialize();
 				}
@@ -647,6 +648,8 @@ define(["sugar-web/activity/activity", "sugar-web/env", "l10n", "sugar-web/graph
 					// Preserve pending deaths (notifications or final isDead updates) during admission init
 					if (msg.content && msg.content.action === 'notification') {
 						pendingPreInitNotifications.push({ content: msg.content });
+					} else if (msg.content && msg.content.action === 'update' && msg.content.mode === 'draw') {
+						pendingPreInitDrawUpdates.push(msg.content.data);
 					} else if (msg.content && msg.content.action === 'update' && msg.content.data && msg.content.data.isDead && msg.user && msg.user.networkId) {
 						pendingPreInitNotifications.push({
 							content: {
@@ -707,9 +710,11 @@ define(["sugar-web/activity/activity", "sugar-web/env", "l10n", "sugar-web/graph
 							}
 						} else if (msg.content.data) {
 							currentMode.deserialize(msg.content.data.strokes, msg.content.data.figures);
+							pendingPreInitDrawUpdates.forEach(currentMode.applyNetworkUpdate);
 						}
 					}
 					pendingPreInitNotifications = [];
+					pendingPreInitDrawUpdates = [];
 					if (msg.content.challengeActive) {
 						if (currentMode === numberMode && typeof currentMode.startChallenge === 'function') {
 							currentMode.startChallenge(msg.content.challengeDuration !== undefined ? msg.content.challengeDuration : 120, true);
@@ -734,7 +739,7 @@ define(["sugar-web/activity/activity", "sugar-web/env", "l10n", "sugar-web/graph
 						} else if (currentMode === gameMode) {
 							currentMode.deserialize(msg.content.data, false, msg.user.networkId, msg.user.name);
 						} else if (msg.content.data) {
-							currentMode.deserialize(msg.content.data.strokes, msg.content.data.figures, true);
+							currentMode.applyNetworkUpdate(msg.content.data);
 						}
 					}
 					break;

@@ -13,6 +13,7 @@ define([], function () {
 	var figures = [];
 	var shrinkingFigures = [];
 	var completedDots = new Set();
+	var syncedSegments = new Map(); // Segments already known by the other users
 
 	function darkenColor(colorStr, percent) {
 		var r = 0, g = 0, b = 0;
@@ -95,6 +96,58 @@ define([], function () {
 			}
 		}
 		updateFigures(serializedFigures || oldColors, false, isLiveUpdate);
+	}
+
+	function getSegments() {
+		var segments = new Map();
+		for (var i = 0; i < strokes.length; i++) {
+			if (strokes[i].isEraseTrail) continue;
+			for (var j = 0; j < strokes[i].length - 1; j++) {
+				var u = dots.indexOf(strokes[i][j]);
+				var v = dots.indexOf(strokes[i][j + 1]);
+				segments.set(Math.min(u, v) + "_" + Math.max(u, v), { path: [u, v], fillColor: strokes[i].fillColor });
+			}
+		}
+		return segments;
+	}
+
+	// Only send what changed locally, so users drawing at the same time don't overwrite each other
+	function serializeNetworkUpdate() {
+		var segments = getSegments();
+		var added = [];
+		var removed = [];
+		segments.forEach(function (segment, key) {
+			if (!syncedSegments.has(key)) added.push(segment);
+		});
+		syncedSegments.forEach(function (segment, key) {
+			if (!segments.has(key)) removed.push(segment.path);
+		});
+		syncedSegments = segments;
+		if (added.length === 0 && removed.length === 0) return null;
+		return { added: added, removed: removed, figures: serializeFigures() };
+	}
+
+	// Update strokes in place: the stroke being drawn by the local user must stay in the list
+	function applyNetworkUpdate(data) {
+		if (!data || !Array.isArray(data.added) || !Array.isArray(data.removed)) return;
+		data.removed.forEach(function (path) {
+			var dotA = dots[path[0]], dotB = dots[path[1]];
+			if (!dotA || !dotB) return;
+			eraseSegment(dotA, dotB);
+			syncedSegments.delete(Math.min(path[0], path[1]) + "_" + Math.max(path[0], path[1]));
+		});
+		data.added.forEach(function (segment) {
+			var path = segment.path;
+			var dotA = dots[path[0]], dotB = dots[path[1]];
+			if (!dotA || !dotB) return;
+			if (!hasUndirectedEdge(dotA, dotB)) {
+				var stroke = [dotA, dotB];
+				stroke.fillColor = segment.fillColor;
+				strokes.push(stroke);
+			}
+			syncedSegments.set(Math.min(path[0], path[1]) + "_" + Math.max(path[0], path[1]), segment);
+		});
+		updateFigures(data.figures, false, true);
 	}
 
 	function broadcastUpdate() {
@@ -1131,6 +1184,7 @@ define([], function () {
 			activeGestureDots.clear();
 			figures = [];
 			shrinkingFigures = [];
+			syncedSegments = new Map();
 			updateFigures();
 			shrinkingFigures = [];
 		},
@@ -1145,7 +1199,10 @@ define([], function () {
 		},
 		deserialize: function (strokesData, figuresData, isLiveUpdate) {
 			deserializeStrokes(strokesData, figuresData, isLiveUpdate);
-		}
+			syncedSegments = getSegments();
+		},
+		serializeNetworkUpdate: serializeNetworkUpdate,
+		applyNetworkUpdate: applyNetworkUpdate
 	};
 
 	return DrawMode;
